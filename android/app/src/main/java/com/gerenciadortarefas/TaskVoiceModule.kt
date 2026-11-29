@@ -3,6 +3,8 @@ package com.gerenciadortarefas
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -57,6 +59,45 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
     }
   }
 
+  private fun onlineServiceAvailable() = Build.VERSION.SDK_INT == Build.VERSION_CODES.R &&
+      SpeechRecognizer.isRecognitionAvailable(context)
+
+  private fun hasValidatedInternet(): Boolean {
+    val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val network = manager.activeNetwork ?: return false
+    return manager.getNetworkCapabilities(network)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+  }
+
+  override fun isOnlineAvailable(result: Promise) {
+    main.post {
+      try {
+        result.resolve(onlineServiceAvailable() && hasValidatedInternet())
+      } catch (_: RuntimeException) {
+        result.resolve(false)
+      }
+    }
+  }
+
+  override fun startOnline(result: Promise) {
+    main.post {
+      try {
+        when {
+          current != null -> result.reject("BUSY", "Já existe uma sessão de voz.")
+          !onlineServiceAvailable() ->
+            result.reject("UNAVAILABLE", "Reconhecimento online indisponível. Você pode digitar a tarefa.")
+          !hasValidatedInternet() ->
+            result.reject("NETWORK", "Conecte-se à internet ou continue digitando.")
+          context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+            result.reject("PERMISSION", "Microfone não autorizado.")
+          else -> listen(SpeechRecognizer.createSpeechRecognizer(context), result, online = true)
+        }
+      } catch (_: RuntimeException) {
+        result.reject("START_FAILED", "Não foi possível iniciar o reconhecimento online. Você pode digitar a tarefa.")
+      }
+    }
+  }
+
   @android.annotation.TargetApi(31)
   private fun startLocal(result: Promise) {
     val recognizer = try {
@@ -65,7 +106,11 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
       result.reject("START_FAILED", "Não foi possível criar o reconhecedor local.")
       return
     }
-    val session = Session(recognizer, result)
+    listen(recognizer, result, online = false)
+  }
+
+  private fun listen(recognizer: SpeechRecognizer, result: Promise, online: Boolean) {
+    val session = Session(recognizer, result, online)
     current = session
     val request = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -120,7 +165,7 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
     super.invalidate()
   }
 
-  private inner class Session(val recognizer: SpeechRecognizer, val result: Promise) : RecognitionListener {
+  private inner class Session(val recognizer: SpeechRecognizer, val result: Promise, val online: Boolean) : RecognitionListener {
     val timeout = Runnable { finish(this, code = "TIMEOUT", message = "A captura terminou sem resultado.") }
     override fun onReadyForSpeech(params: Bundle?) = Unit
     override fun onBeginningOfSpeech() = Unit
@@ -131,7 +176,15 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
     override fun onEvent(eventType: Int, params: Bundle?) = Unit
 
     override fun onError(error: Int) {
-      val explanation = when (error) {
+      val explanation = when {
+        online && (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) ->
+          "O serviço de voz não conseguiu se conectar. Você pode continuar digitando."
+        else -> recognitionError(error)
+      }
+      finish(this, code = "ANDROID_$error", message = explanation)
+    }
+
+    private fun recognitionError(error: Int): String = when (error) {
         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Nenhuma fala detectada."
         SpeechRecognizer.ERROR_NO_MATCH -> "Nenhuma transcrição reconhecida."
         SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
@@ -139,8 +192,6 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microfone não autorizado."
         SpeechRecognizer.ERROR_AUDIO -> "Não foi possível usar o microfone."
         else -> "O reconhecedor encerrou a captura."
-      }
-      finish(this, code = "ANDROID_$error", message = explanation)
     }
 
     override fun onResults(results: Bundle?) {
