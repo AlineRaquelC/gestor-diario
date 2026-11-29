@@ -17,6 +17,8 @@ import { taskFormStyles } from '../styles/taskFormStyles';
 
 const unavailable = 'O reconhecimento de voz local não está disponível neste aparelho. Você pode digitar a tarefa.';
 
+type VoiceMode = 'local' | 'online' | 'vosk';
+
 type Props = {
   disabled: boolean;
   onDraft: (draft: VoiceDraft) => string | undefined;
@@ -25,7 +27,7 @@ type Props = {
 
 export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Props) {
   const navigation = useNavigation();
-  const [phase, setPhase] = useState<'idle' | 'preparing' | 'listening'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'preparing' | 'listening' | 'loadingVosk' | 'listeningVosk' | 'finishingVosk'>('idle');
   const [offerOnline, setOfferOnline] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [original, setOriginal] = useState('');
@@ -53,7 +55,8 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
     };
   }, [navigation]);
 
-  async function start(online = false) {
+  async function start(mode: VoiceMode = 'local') {
+    const online = mode === 'online';
     if (disabled || session.current) {return;}
     if (Platform.OS !== 'android' || !voice) {
       setFeedback(unavailable);
@@ -66,9 +69,14 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
     onBusyChange(true);
     setFeedback('Preparando o microfone…');
     try {
-      const available = await (online ? voice.isOnlineAvailable() : voice.isAvailable());
+      const available = await (mode === 'vosk' ? voice.isVoskAvailable()
+        : online ? voice.isOnlineAvailable() : voice.isAvailable());
       if (session.current !== token) {return;}
       if (!available) {
+        if (mode === 'vosk') {
+          setFeedback('O modelo de voz offline está indisponível. Você pode digitar a tarefa.');
+          return;
+        }
         if (!online && Number(Platform.Version) === 30) {
           const canOfferOnline = await voice.isOnlineAvailable();
           if (session.current !== token) {return;}
@@ -93,9 +101,20 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
         setFeedback('Captura cancelada.');
         return;
       }
-      setPhase('listening');
-      setFeedback(online ? 'Ouvindo online em português do Brasil…' : 'Ouvindo em português do Brasil…');
-      const result = await (online ? voice.startOnline() : voice.start());
+      let result: string;
+      if (mode === 'vosk') {
+        setPhase('loadingVosk');
+        setFeedback('Carregando o modelo offline…');
+        result = await voice.startVosk(() => {
+          if (session.current !== token) {return;}
+          setPhase('listeningVosk');
+          setFeedback('Ouvindo offline. Toque em Concluir captura quando terminar.');
+        });
+      } else {
+        setPhase('listening');
+        setFeedback(online ? 'Ouvindo online em português do Brasil…' : 'Ouvindo em português do Brasil…');
+        result = await (online ? voice.startOnline() : voice.start());
+      }
       if (session.current !== token) {return;}
       setOriginal(result);
       setTranscript(result);
@@ -113,8 +132,18 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
     }
   }
 
+  const canCancel = phase === 'listening' || phase === 'loadingVosk' ||
+    phase === 'listeningVosk' || phase === 'finishingVosk';
+
+  async function finishVosk() {
+    if (phase !== 'listeningVosk' || !session.current) {return;}
+    setPhase('finishingVosk');
+    setFeedback('Concluindo transcrição…');
+    await voice?.finishVosk();
+  }
+
   async function cancel() {
-    if (phase !== 'listening' || !session.current) {return;}
+    if (!canCancel || !session.current) {return;}
     // Invalidate any result already queued for JS before asking Android to stop.
     const cancelled = Symbol();
     session.current = cancelled;
@@ -148,7 +177,7 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
   return (
     <View style={styles.container}>
       <Text style={styles.help}>{Number(Platform.Version) === 30
-        ? 'No Android 11, o reconhecimento de voz requer internet e sua autorização.'
+        ? 'No Android 11, você pode usar voz offline ou autorizar a captura online.'
         : 'O reconhecimento usa o microfone e o serviço local do Android.'}</Text>
       <Pressable
         accessibilityRole="button"
@@ -160,11 +189,18 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
       >
         <Text style={styles.label}>🎙 Criar por voz</Text>
       </Pressable>
+      {Number(Platform.Version) === 30 && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Criar por voz offline"
+          disabled={disabled || busy} style={[styles.button, (disabled || busy) && styles.disabled]}
+          onPress={() => start('vosk')}>
+          <Text style={styles.label}>Criar por voz offline</Text>
+        </Pressable>
+      )}
       {offerOnline && (
         <View style={styles.container}>
           <Text style={styles.help}>O provedor de voz do Android pode receber e processar seu áudio pela internet. Autorize para iniciar esta captura.</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="Autorizar voz online"
-            disabled={disabled || busy} style={styles.button} onPress={() => start(true)}>
+            disabled={disabled || busy} style={styles.button} onPress={() => start('online')}>
             <Text style={styles.label}>Autorizar voz online</Text>
           </Pressable>
           <Pressable accessibilityRole="button" style={styles.button} onPress={() => setOfferOnline(false)}>
@@ -172,7 +208,12 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
           </Pressable>
         </View>
       )}
-      {phase === 'listening' && (
+      {phase === 'listeningVosk' && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Concluir captura" style={styles.button} onPress={finishVosk}>
+          <Text style={styles.label}>Concluir captura</Text>
+        </Pressable>
+      )}
+      {canCancel && (
         <Pressable accessibilityRole="button" accessibilityLabel="Cancelar captura" style={styles.button} onPress={cancel}>
           <Text style={styles.label}>Cancelar captura</Text>
         </Pressable>

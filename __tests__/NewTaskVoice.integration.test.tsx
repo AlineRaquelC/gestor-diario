@@ -22,6 +22,7 @@ jest.mock('../src/context/ProjectContext', () => ({ useProjects: jest.fn() }));
 jest.mock('../specs/NativeTaskVoice', () => ({
   isAvailable: jest.fn(), start: jest.fn(), cancel: jest.fn(),
   isOnlineAvailable: jest.fn(), startOnline: jest.fn(),
+  isVoskAvailable: jest.fn(), startVosk: jest.fn(), finishVosk: jest.fn(),
 }));
 
 const native = jest.mocked(voice!);
@@ -219,4 +220,63 @@ test.each([true, false])('API 31+ stays on-device when local availability is %s'
   expect(control('Autorizar voz online')).toBeUndefined();
   expect(native.start).toHaveBeenCalledTimes(localAvailable ? 1 : 0);
   expect(permission).toHaveBeenCalledTimes(localAvailable ? 1 : 0);
+});
+
+test('Vosk produces one editable transcript and uses the canonical parser without saving', async () => {
+  useApi30();
+  await act(async () => renderer.update(<NewTaskScreen />));
+  native.isVoskAvailable.mockResolvedValue(true);
+  let complete!: (text: string) => void;
+  native.startVosk.mockImplementationOnce(onReady => {
+    onReady();
+    return new Promise(resolve => {complete = resolve;});
+  });
+  native.finishVosk.mockImplementationOnce(async () => {complete('comprar pão amanhã prioridade alta');});
+  await act(async () => {control('Criar por voz offline').props.onPress();});
+  expect(control('Concluir captura')).toBeDefined();
+  expect(native.startOnline).not.toHaveBeenCalled();
+  expect(native.start).not.toHaveBeenCalled();
+  await press('Concluir captura');
+  expect(input('Transcrição').props.value).toBe('comprar pão amanhã prioridade alta');
+  await type('Transcrição', 'Comprar pão amanhã\u200B, prioridade alta');
+  await press('Interpretar e preencher');
+  expect(input('Título').props.value).toBe('Comprar pão');
+  expect(visible('28/11/2026')).toBe(true);
+  expect(create).not.toHaveBeenCalled();
+});
+
+test('Vosk cancellation during loading discards late output and preserves the previous transcript', async () => {
+  await press('Criar por voz');
+  const prior = input('Transcrição').props.value;
+  useApi30();
+  await act(async () => renderer.update(<NewTaskScreen />));
+  native.isVoskAvailable.mockResolvedValue(true);
+  let complete!: (text: string) => void;
+  let ready!: () => void;
+  native.startVosk.mockImplementationOnce(onReady => {
+    ready = onReady;
+    return new Promise(resolve => {complete = resolve;});
+  });
+  await act(async () => {control('Criar por voz offline').props.onPress();});
+  expect(control('Concluir captura')).toBeUndefined();
+  await press('Cancelar captura');
+  await act(async () => {ready(); complete('Resultado atrasado');});
+  expect(input('Transcrição').props.value).toBe(prior);
+  expect(control('Concluir captura')).toBeUndefined();
+  expect(native.startOnline).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+});
+
+test('missing Vosk model skips permission and leaves the online path behind its own consent', async () => {
+  useApi30();
+  await act(async () => renderer.update(<NewTaskScreen />));
+  native.isVoskAvailable.mockResolvedValue(false);
+  await press('Criar por voz offline');
+  expect(permission).not.toHaveBeenCalled();
+  expect(native.startVosk).not.toHaveBeenCalled();
+  expect(native.startOnline).not.toHaveBeenCalled();
+  expect(control('Autorizar voz online')).toBeUndefined();
+  await press('Criar por voz');
+  expect(control('Autorizar voz online')).toBeDefined();
+  expect(native.startOnline).not.toHaveBeenCalled();
 });

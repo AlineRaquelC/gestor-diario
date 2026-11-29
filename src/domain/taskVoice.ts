@@ -10,9 +10,11 @@ const PRIORITIES: Readonly<Record<string, Priority | undefined>> = {
   media: 'medium',
   alta: 'high',
 };
-const DATE = /(?:^|[\s,])(?:(?:para(?: o dia)?|at[eé](?: o dia)?|no dia|dia|em|na|no)\s+)?(depois de amanh[ãa]|amanh[ãa]|hoje|domingo|s[áa]bado|(?:segunda|ter[çc]a|quarta|quinta|sexta)(?:[- ]feira)?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)$/i;
-const PRIORITY = /(?:^|[\s,])prioridade\s+(baixa|m[ée]dia|alta)$/i;
-const SEPARATOR = /[\s,;:.!?]+$/;
+const DATE = /(?:^|[\s,;:.!?…，、；：。！？])(?:(?:para(?: o dia)?|at[eé](?: o dia)?|no dia|dia|em|na|no)\s+)?(depois de amanh[ãa]|amanh[ãa]|hoje|domingo|s[áa]bado|(?:segunda|ter[çc]a|quarta|quinta|sexta)(?:[- ]feira)?|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)$/i;
+const PRIORITY = /(?:^|[\s,;:.!?…，、；：。！？])prioridade\s+(baixa|m[ée]dia|alta)$/i;
+const SEPARATOR = /[\s,;:.!?…，、；：。！？]+$/;
+// Speech engines and IMEs may leave invisible formatting inside or between words.
+const INVISIBLE_FORMATTING = /[\u00AD\u200B\u2060\uFEFF]/g;
 const CONNECTOR = /(?:^|\s)(?:e|ou|n[aã]o)$/i;
 
 function fold(text: string) {
@@ -40,7 +42,7 @@ export function interpretTaskVoice(transcript: string, now: Date): VoiceInterpre
   if (transcript.length > 500) {return {ok: false, message: 'Use até 500 caracteres na transcrição.'};}
 
   const original = transcript.trim();
-  let title = original.normalize('NFC').replace(/\s+/g, ' ').replace(SEPARATOR, '');
+  let title = original.replace(INVISIBLE_FORMATTING, '').normalize('NFC').replace(/\s+/g, ' ').replace(SEPARATOR, '');
   let dateToken: string | undefined;
   let priority: Priority | undefined;
 

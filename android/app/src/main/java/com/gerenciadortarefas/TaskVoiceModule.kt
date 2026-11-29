@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Debug
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -13,10 +14,12 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.facebook.react.bridge.Callback
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.gerenciadortarefas.reminders.NativeTaskVoiceSpec
+import java.util.concurrent.Executors
 
 class TaskVoiceModule(private val context: ReactApplicationContext) :
     NativeTaskVoiceSpec(context), LifecycleEventListener {
@@ -24,6 +27,11 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
 
   private val main = Handler(Looper.getMainLooper())
   private var current: Session? = null
+  private val vosk = VoskTaskRecognizer(context)
+  private val recognitionWorker = Executors.newSingleThreadExecutor()
+  private var offline: VoskTaskRecognizer.Session? = null
+  private val offlineCancellation = mutableListOf<Promise>()
+  private var invalidated = false
 
   init { context.addLifecycleEventListener(this) }
 
@@ -46,7 +54,7 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
     main.post {
       try {
         when {
-          current != null -> result.reject("BUSY", "Já existe uma sessão de voz.")
+          invalidated || current != null || offline != null -> result.reject("BUSY", "Já existe uma sessão de voz.")
           !onDeviceAvailable() ->
             result.reject("UNAVAILABLE", "Reconhecimento on-device indisponível.")
           context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
@@ -83,7 +91,7 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
     main.post {
       try {
         when {
-          current != null -> result.reject("BUSY", "Já existe uma sessão de voz.")
+          invalidated || current != null || offline != null -> result.reject("BUSY", "Já existe uma sessão de voz.")
           !onlineServiceAvailable() ->
             result.reject("UNAVAILABLE", "Reconhecimento online indisponível. Você pode digitar a tarefa.")
           !hasValidatedInternet() ->
@@ -125,14 +133,76 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
     }
   }
 
-  override fun cancel(result: Promise) {
+  private fun voskAvailable() = Build.VERSION.SDK_INT == Build.VERSION_CODES.R &&
+      Build.SUPPORTED_ABIS.any { it == "armeabi-v7a" || it == "arm64-v8a" } && vosk.hasModel()
+
+  override fun isVoskAvailable(result: Promise) {
+    main.post { result.resolve(!invalidated && voskAvailable()) }
+  }
+
+  override fun startVosk(onReady: Callback, result: Promise) {
     main.post {
-      cancelCurrent()
+      when {
+        invalidated || current != null || offline != null ->
+          result.reject("BUSY", "Já existe uma sessão de voz.")
+        !voskAvailable() ->
+          result.reject("UNAVAILABLE", "O modelo de voz offline está indisponível.")
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+          result.reject("PERMISSION", "Microfone não autorizado.")
+        else -> {
+          val session = VoskTaskRecognizer.Session()
+          offline = session
+          recognitionWorker.execute {
+            val outcome = try {
+              Result.success(vosk.recognize(session) {
+                main.post {
+                  if (offline === session && session.listening && !invalidated) onReady.invoke()
+                }
+              })
+            } catch (error: Exception) {
+              Result.failure(error)
+            } catch (error: LinkageError) {
+              Result.failure(error)
+            }
+            Log.i("TaskVoiceVosk", "capture_released cancelled=${session.cancelled} pss_kib=${Debug.getPss()}")
+            main.post {
+              offline = null
+              val text = outcome.getOrNull()
+              when {
+                invalidated || session.cancelled -> result.reject("CANCELLED", "Captura cancelada.")
+                outcome.isFailure -> {
+                  Log.w(NAME, "Falha no Vosk: ${outcome.exceptionOrNull()?.javaClass?.simpleName}")
+                  result.reject("VOSK_FAILED", "Não foi possível reconhecer a fala offline. Você pode continuar digitando.")
+                }
+                text.isNullOrBlank() -> result.reject("EMPTY", "Nenhuma fala reconhecida.")
+                else -> result.resolve(text)
+              }
+              offlineCancellation.forEach { it.resolve(null) }
+              offlineCancellation.clear()
+            }
+          }
+        }
+      }
+    }
+  }
+
+  override fun finishVosk(result: Promise) {
+    main.post {
+      offline?.finish()
       result.resolve(null)
     }
   }
 
+  override fun cancel(result: Promise) {
+    main.post {
+      val session = offline
+      cancelCurrent()
+      if (session == null) result.resolve(null) else offlineCancellation.add(result)
+    }
+  }
+
   private fun cancelCurrent() {
+    offline?.cancel()
     current?.let { finish(it, code = "CANCELLED", message = "Captura cancelada.") }
   }
 
@@ -161,7 +231,11 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
 
   override fun invalidate() {
     context.removeLifecycleEventListener(this)
-    main.post { cancelCurrent() }
+    main.post {
+      invalidated = true
+      cancelCurrent()
+      recognitionWorker.shutdown()
+    }
     super.invalidate()
   }
 
