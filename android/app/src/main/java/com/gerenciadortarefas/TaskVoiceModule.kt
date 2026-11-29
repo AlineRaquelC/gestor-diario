@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Debug
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -163,6 +164,7 @@ class TaskVoiceModule(private val context: ReactApplicationContext) :
             } catch (error: LinkageError) {
               Result.failure(error)
             }
+            Log.i("TaskVoiceVosk", "capture_released cancelled=${session.cancelled} pss_kib=${Debug.getPss()}")
             main.post {
               offline = null
               val text = outcome.getOrNull()

@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
@@ -46,6 +47,7 @@ internal class VoskTaskRecognizer(private val context: Context) {
   @SuppressLint("MissingPermission")
   fun recognize(session: Session, onReady: () -> Unit): String? {
     val started = SystemClock.elapsedRealtime()
+    Log.i(TAG, "capture_baseline pss_kib=${Debug.getPss()}")
     val directory = prepareModel()
     if (!session.listening) return null
     val loading = SystemClock.elapsedRealtime()
@@ -66,13 +68,18 @@ internal class VoskTaskRecognizer(private val context: Context) {
           recorder.startRecording()
           check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
           val listening = SystemClock.elapsedRealtime()
-          Log.i(TAG, "capture_ready ms=${listening - started}")
+          Log.i(TAG, "capture_ready ms=${listening - started} pss_kib=${Debug.getPss()}")
           onReady()
+          var sampled = false
           while (session.listening && SystemClock.elapsedRealtime() - listening < LIMIT_MS) {
             val count = recorder.read(samples, 0, samples.size)
             check(count >= 0)
             if (count > 0 && !session.cancelled && recognizer.acceptWaveForm(samples, count)) {
               addText(segments, recognizer.result)
+            }
+            if (!sampled && SystemClock.elapsedRealtime() - listening >= 1_000) {
+              sampled = true
+              Log.i(TAG, "capture_active pss_kib=${Debug.getPss()}")
             }
           }
         } finally {

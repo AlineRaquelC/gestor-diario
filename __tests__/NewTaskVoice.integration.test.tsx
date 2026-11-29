@@ -238,9 +238,10 @@ test('Vosk produces one editable transcript and uses the canonical parser withou
   expect(native.start).not.toHaveBeenCalled();
   await press('Concluir captura');
   expect(input('Transcrição').props.value).toBe('comprar pão amanhã prioridade alta');
-  await type('Transcrição', 'Comprar pão amanhã prioridade alta');
+  await type('Transcrição', 'Comprar pão amanhã\u200B, prioridade alta');
   await press('Interpretar e preencher');
   expect(input('Título').props.value).toBe('Comprar pão');
+  expect(visible('28/11/2026')).toBe(true);
   expect(create).not.toHaveBeenCalled();
 });
 

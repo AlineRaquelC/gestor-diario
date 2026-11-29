@@ -3,6 +3,16 @@ import { interpretTaskVoice } from '../src/domain/taskVoice';
 const friday = new Date(2026, 10, 27, 23, 58);
 
 test.each([
+  ['Comprar pão amanhã, prioridade alta', {title: 'Comprar pão', dueDate: '2026-11-28', priority: 'high'}],
+  ['Comprar pão amanhã\u200B, prioridade alta', {title: 'Comprar pão', dueDate: '2026-11-28', priority: 'high'}],
+  ['Comprar pão amanhã…prioridade alta', {title: 'Comprar pão', dueDate: '2026-11-28', priority: 'high'}],
+  ['Comprar pão amanha\u0303， prioridade alta', {title: 'Comprar pão', dueDate: '2026-11-28', priority: 'high'}],
+  ['Pagar a conta de luz depois de amanhã, prioridade média', {
+    title: 'Pagar a conta de luz', dueDate: '2026-11-29', priority: 'medium',
+  }],
+  ['Preparar a apresentação dia trinta de novembro, prioridade alta', {
+    title: 'Preparar a apresentação dia trinta de novembro', priority: 'high',
+  }],
   ['Comprar pão amanhã.', {title: 'Comprar pão', dueDate: '2026-11-28'}],
   ['Comprar pão até amanhã e prioridade alta', {title: 'Comprar pão', dueDate: '2026-11-28', priority: 'high'}],
   ['Comprar pão hoje', {title: 'Comprar pão', dueDate: '2026-11-27'}],
