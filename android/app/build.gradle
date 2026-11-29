@@ -72,7 +72,46 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+// Local, verified inputs also let the Moto E20 build run with Gradle --offline.
+def voskInputs = providers.gradleProperty("voskInputs").orNull
+def voskAssets = layout.buildDirectory.dir("generated/voskAssets")
+if (voskInputs != null) {
+    def inputsDir = file(voskInputs)
+    def expected = [
+        "model.zip": "6e1ce909032e1afa7a88e68a3d628ecafff302bdf195befab308826c395e93b7",
+        "vosk.aar": "e3b82bb877753569f5e5f007807e4bc6165c34ba04e772d1df93552af0d27ffa",
+        "jna.aar": "3a03daf5a7212201c3a9b44f734dfc9babb3addcb5cbfa639f9f535e887925c0",
+    ]
+    tasks.register("verifyVoskInputs") {
+        inputs.files(expected.keySet().collect { new File(inputsDir, it) })
+        doLast {
+            expected.each { name, digest ->
+                def artifact = new File(inputsDir, name)
+                if (!artifact.isFile() || java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(artifact.bytes).encodeHex().toString() != digest) {
+                    throw new GradleException("Artefato Vosk inválido: " + name)
+                }
+            }
+        }
+    }
+    def stageVoskModel = tasks.register("stageVoskModel", Sync) {
+        dependsOn("verifyVoskInputs")
+        from(inputsDir) { include "model.zip" }
+        into(voskAssets)
+    }
+    tasks.named("preBuild") { dependsOn(stageVoskModel) }
+    dependencies {
+        implementation files(new File(inputsDir, "vosk.aar"), new File(inputsDir, "jna.aar"))
+    }
+} else {
+    dependencies {
+        implementation("com.alphacephei:vosk-android:0.3.47@aar")
+        implementation("net.java.dev.jna:jna:5.13.0@aar")
+    }
+}
+
 android {
+    if (voskInputs != null) sourceSets.main.assets.srcDir(voskAssets.get().asFile)
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
