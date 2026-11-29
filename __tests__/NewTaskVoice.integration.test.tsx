@@ -21,6 +21,7 @@ jest.mock('../src/context/TaskContext', () => ({ useTasks: jest.fn() }));
 jest.mock('../src/context/ProjectContext', () => ({ useProjects: jest.fn() }));
 jest.mock('../specs/NativeTaskVoice', () => ({
   isAvailable: jest.fn(), start: jest.fn(), cancel: jest.fn(),
+  isOnlineAvailable: jest.fn(), startOnline: jest.fn(),
 }));
 
 const native = jest.mocked(voice!);
@@ -165,4 +166,57 @@ test('clearing the transcript leaves the form unchanged on interpretation', asyn
   expect(visible('Informe uma transcrição para interpretar.')).toBe(true);
   expect(input('Título').props.value).toBe('Rascunho');
   expect(create).not.toHaveBeenCalled();
+});
+
+function useApi30() {
+  jest.spyOn(Platform, 'Version', 'get').mockReturnValue(30);
+  native.isAvailable.mockResolvedValue(false);
+  native.isOnlineAvailable.mockResolvedValue(true);
+}
+
+test('API 30 asks for consent per online capture before requesting the microphone', async () => {
+  useApi30();
+  native.startOnline
+    .mockResolvedValueOnce('Comprar pão amanhã')
+    .mockResolvedValueOnce('Estudar engenharia de software amanhã, prioridade alta');
+
+  await press('Criar por voz');
+  expect(permission).not.toHaveBeenCalled();
+  expect(native.startOnline).not.toHaveBeenCalled();
+  await press('Continuar digitando');
+  expect(control('Autorizar voz online')).toBeUndefined();
+
+  await press('Criar por voz');
+  await press('Autorizar voz online');
+  expect(input('Transcrição').props.value).toBe('Comprar pão amanhã');
+  await press('Criar por voz');
+  expect(native.startOnline).toHaveBeenCalledTimes(1);
+  await press('Autorizar voz online');
+  expect(input('Transcrição').props.value).toBe('Estudar engenharia de software amanhã, prioridade alta');
+  expect(native.startOnline).toHaveBeenCalledTimes(2);
+  expect(native.start).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+});
+
+test('API 30 rechecks availability after consent and skips the microphone if offline', async () => {
+  useApi30();
+  await press('Criar por voz');
+  native.isOnlineAvailable.mockResolvedValue(false);
+  await press('Autorizar voz online');
+  expect(permission).not.toHaveBeenCalled();
+  expect(native.startOnline).not.toHaveBeenCalled();
+  expect(visible('O reconhecimento online precisa de internet e de um serviço de voz disponível. Você pode digitar a tarefa.')).toBe(true);
+});
+
+test.each([true, false])('API 31+ stays on-device when local availability is %s', async localAvailable => {
+  jest.spyOn(Platform, 'Version', 'get').mockReturnValue(34);
+  native.isAvailable.mockResolvedValue(localAvailable);
+  native.isOnlineAvailable.mockResolvedValue(true);
+  await press('Criar por voz');
+
+  expect(native.isOnlineAvailable).not.toHaveBeenCalled();
+  expect(native.startOnline).not.toHaveBeenCalled();
+  expect(control('Autorizar voz online')).toBeUndefined();
+  expect(native.start).toHaveBeenCalledTimes(localAvailable ? 1 : 0);
+  expect(permission).toHaveBeenCalledTimes(localAvailable ? 1 : 0);
 });

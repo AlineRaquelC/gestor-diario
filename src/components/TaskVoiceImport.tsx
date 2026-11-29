@@ -26,6 +26,7 @@ type Props = {
 export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Props) {
   const navigation = useNavigation();
   const [phase, setPhase] = useState<'idle' | 'preparing' | 'listening'>('idle');
+  const [offerOnline, setOfferOnline] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [original, setOriginal] = useState('');
   const [transcript, setTranscript] = useState('');
@@ -35,6 +36,7 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
 
   useEffect(() => {
     const unsubscribe = navigation.addListener?.('blur', () => {
+      setOfferOnline(false);
       if (!session.current) {return;}
       session.current = null;
       voice?.cancel().catch(() => undefined);
@@ -51,22 +53,34 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
     };
   }, [navigation]);
 
-  async function start() {
+  async function start(online = false) {
     if (disabled || session.current) {return;}
     if (Platform.OS !== 'android' || !voice) {
       setFeedback(unavailable);
       return;
     }
+    setOfferOnline(false);
     const token = Symbol();
     session.current = token;
     setPhase('preparing');
     onBusyChange(true);
     setFeedback('Preparando o microfone…');
     try {
-      const available = await voice.isAvailable();
+      const available = await (online ? voice.isOnlineAvailable() : voice.isAvailable());
       if (session.current !== token) {return;}
       if (!available) {
-        setFeedback(unavailable);
+        if (!online && Number(Platform.Version) === 30) {
+          const canOfferOnline = await voice.isOnlineAvailable();
+          if (session.current !== token) {return;}
+          if (canOfferOnline) {
+            setOfferOnline(true);
+            setFeedback('');
+            return;
+          }
+        }
+        setFeedback(online || Number(Platform.Version) === 30
+          ? 'O reconhecimento online precisa de internet e de um serviço de voz disponível. Você pode digitar a tarefa.'
+          : unavailable);
         return;
       }
       const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
@@ -80,8 +94,8 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
         return;
       }
       setPhase('listening');
-      setFeedback('Ouvindo em português do Brasil…');
-      const result = await voice.start();
+      setFeedback(online ? 'Ouvindo online em português do Brasil…' : 'Ouvindo em português do Brasil…');
+      const result = await (online ? voice.startOnline() : voice.start());
       if (session.current !== token) {return;}
       setOriginal(result);
       setTranscript(result);
@@ -133,17 +147,31 @@ export default function TaskVoiceImport({ disabled, onDraft, onBusyChange }: Pro
   const busy = phase !== 'idle';
   return (
     <View style={styles.container}>
-      <Text style={styles.help}>O reconhecimento usa o microfone e o serviço local do Android.</Text>
+      <Text style={styles.help}>{Number(Platform.Version) === 30
+        ? 'No Android 11, o reconhecimento de voz requer internet e sua autorização.'
+        : 'O reconhecimento usa o microfone e o serviço local do Android.'}</Text>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Criar por voz"
         accessibilityState={{ disabled: disabled || busy, busy }}
         disabled={disabled || busy}
         style={[styles.button, (disabled || busy) && styles.disabled]}
-        onPress={start}
+        onPress={() => start()}
       >
         <Text style={styles.label}>🎙 Criar por voz</Text>
       </Pressable>
+      {offerOnline && (
+        <View style={styles.container}>
+          <Text style={styles.help}>O provedor de voz do Android pode receber e processar seu áudio pela internet. Autorize para iniciar esta captura.</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Autorizar voz online"
+            disabled={disabled || busy} style={styles.button} onPress={() => start(true)}>
+            <Text style={styles.label}>Autorizar voz online</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" style={styles.button} onPress={() => setOfferOnline(false)}>
+            <Text style={styles.label}>Continuar digitando</Text>
+          </Pressable>
+        </View>
+      )}
       {phase === 'listening' && (
         <Pressable accessibilityRole="button" accessibilityLabel="Cancelar captura" style={styles.button} onPress={cancel}>
           <Text style={styles.label}>Cancelar captura</Text>
