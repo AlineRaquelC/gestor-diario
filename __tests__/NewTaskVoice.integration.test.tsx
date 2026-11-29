@@ -207,3 +207,16 @@ test('API 30 rechecks availability after consent and skips the microphone if off
   expect(native.startOnline).not.toHaveBeenCalled();
   expect(visible('O reconhecimento online precisa de internet e de um serviço de voz disponível. Você pode digitar a tarefa.')).toBe(true);
 });
+
+test.each([true, false])('API 31+ stays on-device when local availability is %s', async localAvailable => {
+  jest.spyOn(Platform, 'Version', 'get').mockReturnValue(34);
+  native.isAvailable.mockResolvedValue(localAvailable);
+  native.isOnlineAvailable.mockResolvedValue(true);
+  await press('Criar por voz');
+
+  expect(native.isOnlineAvailable).not.toHaveBeenCalled();
+  expect(native.startOnline).not.toHaveBeenCalled();
+  expect(control('Autorizar voz online')).toBeUndefined();
+  expect(native.start).toHaveBeenCalledTimes(localAvailable ? 1 : 0);
+  expect(permission).toHaveBeenCalledTimes(localAvailable ? 1 : 0);
+});

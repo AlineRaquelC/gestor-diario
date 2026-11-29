@@ -59,7 +59,7 @@ Recortes da Sprint 2:
 | Entrada | Fluxo e evidência |
 |---|---|
 | Manual | Em **Nova Tarefa**, informe os campos, selecione o Project e confirme em **Criar tarefa**. |
-| Voz | **Criar por voz** usa o SpeechRecognizer on-device em pt-BR. Revise ou edite a transcrição e toque em **Interpretar e preencher**. O parser local interpreta título, prazo e prioridade quando inequívocos. [Issue #65](https://github.com/AlineRaquelC/gestor-diario/issues/65) · [PR #76](https://github.com/AlineRaquelC/gestor-diario/pull/76) · [evidências](docs/sprints/sprint-3-issue-65.md#14-validação-física-final--27112026) |
+| Voz | **Criar por voz** usa reconhecimento on-device em pt-BR na API 31+ compatível. No Android 11/API 30, oferece reconhecimento online com consentimento explícito por captura. Revise ou edite a transcrição e toque em **Interpretar e preencher**. O parser local interpreta título, prazo e prioridade quando inequívocos. [Issue #65](https://github.com/AlineRaquelC/gestor-diario/issues/65) · [PR #76](https://github.com/AlineRaquelC/gestor-diario/pull/76) · [evidências](docs/sprints/sprint-3-issue-65.md#14-validação-física-final--27112026) · [manutenção #82](https://github.com/AlineRaquelC/gestor-diario/issues/82) |
 | QR Code | **Escanear QR Code** lê um payload estruturado V1 com CameraX e ZXing. Confirme o uso dos dados e revise o formulário. [Issue #66](https://github.com/AlineRaquelC/gestor-diario/issues/66) · [PR #72](https://github.com/AlineRaquelC/gestor-diario/pull/72) · [evidências](docs/sprints/sprint-3-issue-66.md#validação-física-complementar--27112026) |
 | Atalho | Pressione o ícone do app e escolha **Nova tarefa**. O atalho abre o mesmo formulário com o app fechado ou em execução. [Issue #67](https://github.com/AlineRaquelC/gestor-diario/issues/67) · [PR #75](https://github.com/AlineRaquelC/gestor-diario/pull/75) · [evidências](docs/sprints/sprint-3-issue-67.md#validação-física-final--27112026) |
 
@@ -116,7 +116,7 @@ CI de PR, pós-merge, emulador e testes no Moto G23/API 34.
 | Recurso | Compatibilidade e limite |
 |---|---|
 | Aplicativo Android | `minSdk 24`, `targetSdk 36`, `compileSdk 37`. |
-| Voz | API 31+ com reconhecedor on-device compatível e modelo pt-BR instalado. A prova offline é do Moto G23/API 34. |
+| Voz | API 31+ com reconhecedor on-device compatível e modelo pt-BR instalado. A prova offline é do Moto G23/API 34. Na API 30, o serviço convencional exige internet e pode processar áudio remotamente. O Moto E20 foi validado online. [Limites e validação](docs/sprints/sprint-3-compatibilidade-voz-api30.md). |
 | QR V1 | Requer câmera e permissão contextual. RF30 parcial. A rotação física e a reentrada foram validadas. A recriação da Activity ficou sem comprovação. |
 | Atalho | API 25+ e launcher compatível. API 24/25 e launchers incompatíveis seguem sem validação em execução. |
 
